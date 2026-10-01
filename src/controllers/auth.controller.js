@@ -26,7 +26,7 @@ export const register = async (req, res, next) => {
             passwordHash,
         })
 
-        res.status(201).json({
+        return res.status(201).json({
             id: user.id,
             email: user.email,
         })
@@ -83,13 +83,13 @@ export const login = async (req, res, next) => {
 
         res.cookie("refresh", refreshToken, {
             httpOnly: true,
-            secure: true,
+            secure: process.env.NODE_ENV === "production",
             sameSite: "strict",
             path: "/api/auth/refresh",
             maxAge: 7 * 24 * 60 * 60 * 1000,
         })
 
-        res.json({
+        return res.json({
             accessToken,
         })
 
@@ -99,17 +99,21 @@ export const login = async (req, res, next) => {
 }
 
 export const getMe = async (req, res) => {
-    const user = await User.findById(req.user.sub).select("-passwordHash");
-    if (!user) {
-        return res.status(404).json({
-            error: "User not found",
-        })
-    }
-    res.json(
-        {
-            user,
+try {
+        const user = await User.findById(req.user.sub).select("-passwordHash");
+        if (!user) {
+            return res.status(404).json({
+                error: "User not found",
+            })
         }
-    )
+        return res.json(
+            {
+                user,
+            }
+        )
+} catch (error) {
+    next(error);
+}
 }
 
 export const refresh = async (req, res, next) => {
@@ -169,13 +173,13 @@ export const refresh = async (req, res, next) => {
 
         res.cookie("refresh", newRefreshToken, {
             httpOnly: true,
-            secure: true,
+            secure: process.env.NODE_ENV === "production",
             sameSite: "strict",
             path: "/api/auth/refresh",
             maxAge: 7 * 24 * 60 * 60 * 1000,
         });
 
-        res.json({
+        return res.json({
             accessToken: newAccessToken,
         });
     } catch {
@@ -202,12 +206,12 @@ export const logout = async (req, res) => {
         }
         res.clearCookie("refresh", {
             httpOnly: true,
-            secure: true,
+            secure: process.env.NODE_ENV === "production",
             sameSite: "strict",
             path: "/api/auth/refresh",
         });
 
-        res.json({
+        return res.json({
             message: "Logged out",
         });
     };
