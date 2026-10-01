@@ -8,7 +8,7 @@ const registerSchema = z.object({
     password: z.string().min(8).max(72),
 });
 
-export const register = aysnc(req, res, next) => {
+export const register = async (req, res, next) => {
     try {
         const { email, password } = registerSchema.parse(req.body);
 
