@@ -2,6 +2,8 @@ import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 import { z } from 'zod';
 import jwt from "jsonwebtoken";
+import crypto from "crypto";
+import Session from '../models/Session.js';
 
 const registerSchema = z.object({
     email: z.string().email(),
@@ -68,9 +70,20 @@ export const login = async (req, res, next) => {
             }
         )
 
+        const familyId = crypto.randomUUID();
+
+        const session = await Session.create({
+            userId: user.id,
+            refreshTokenHash: "pending",
+            familyId,
+            expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        })
+
         const refreshToken = jwt.sign(
             {
                 sub: user.id,
+                sid: session.id,
+                fid: familyId,
             },
             process.env.REFRESH_TOKEN_SECRET,
             {
@@ -78,8 +91,8 @@ export const login = async (req, res, next) => {
             }
         )
 
-        user.refreshTokenHash = await bcrypt.hash(refreshToken, 10);
-        await user.save();
+        session.refreshTokenHash = await bcrypt.hash(refreshToken, 10);
+        await session.save();
 
         res.cookie("refresh", refreshToken, {
             httpOnly: true,
@@ -98,7 +111,7 @@ export const login = async (req, res, next) => {
     }
 }
 
-export const getMe = async (req, res) => {
+export const getMe = async (req, res, next) => {
 try {
         const user = await User.findById(req.user.sub).select("-passwordHash");
         if (!user) {
@@ -116,7 +129,7 @@ try {
 }
 }
 
-export const refresh = async (req, res, next) => {
+export const refresh = async (req, res) => {
     try {
         const token = req.cookies.refresh;
         if (!token) {
@@ -128,19 +141,52 @@ export const refresh = async (req, res, next) => {
             token,
             process.env.REFRESH_TOKEN_SECRET
         )
-        const user = await User.findById(payload.sub);
-        if (!user || !user.refreshTokenHash) {
+
+        const session = await Session.findById(payload.sid);
+        if (!session) {
+            return res.status(401).json({
+                error: "Invalid refresh token",
+            });
+        }
+        if (session.revokedAt) {
+            return res.status(401).json({
+                error: "Invalid refresh token",
+            });
+        }
+        if (session.expiresAt <= new Date()) {
+            return res.status(401).json({
+                error: "Invalid refresh token",
+            });
+        }
+        
+        const user = await User.findById(session.userId);
+        if (!user) {
             return res.status(401).json({
                 error: "Invalid refresh token",
             });
         }
         const valid = await bcrypt.compare(
             token,
-            user.refreshTokenHash
+            session.refreshTokenHash
         );
+        // token use detected
         if (!valid) {
+            await Session.updateMany(
+                {
+                    familyId:
+                        session.familyId,
+
+                    revokedAt: null,
+                },
+                {
+                    $set: {
+                        revokedAt:
+                            new Date(),
+                    },
+                }
+            );
             return res.status(401).json({
-                error:"Invalid refresh token"
+                error:"Refresh token reuse detected"
             })
         }
         // Generate new tokens
@@ -158,18 +204,20 @@ export const refresh = async (req, res, next) => {
         const newRefreshToken = jwt.sign(
             {
                 sub: user.id,
+                sid: session.id,
+                fid: session.familyId,
             },
             process.env.REFRESH_TOKEN_SECRET,
             {
                 expiresIn: "7d",
             }
         );
-        // ROTATE refresh token
-        user.refreshTokenHash = await bcrypt.hash(
+        // roteate refresh token
+        session.refreshTokenHash = await bcrypt.hash(
             newRefreshToken,
             10
         );
-        await user.save();
+        await session.save();
 
         res.cookie("refresh", newRefreshToken, {
             httpOnly: true,
@@ -198,11 +246,11 @@ export const logout = async (req, res) => {
                 process.env.REFRESH_TOKEN_SECRET
             );
 
-            await User.findByIdAndUpdate(payload.sub, {
-                refreshTokenHash: null,
+            await Session.findByIdAndUpdate(payload.sid, {
+                revokedAt: new Date(),
             });
         } catch {
-            // Token is already invalid/expired.
+            // Token is already invalid or expired.
         }
         res.clearCookie("refresh", {
             httpOnly: true,
