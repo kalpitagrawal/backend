@@ -286,18 +286,19 @@ export const logout = async (req, res) => {
         } catch {
             // Token is already invalid or expired.
         }
-        res.clearCookie(
-            "refresh",
-            {
+    }
+
+    res.clearCookie(
+        "refresh",
+        {
             httpOnly: true,
             secure: process.env.NODE_ENV === "production",
             sameSite: "strict",
             path: "/api/auth/refresh",
-            }
-        );
+        }
+    );
 
-        return res.json({
-            message: "Logged out",
-        });
-    };
-}
+    return res.json({
+        message: "Logged out",
+    });
+};
