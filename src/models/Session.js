@@ -24,6 +24,10 @@ const sessionSchema = mongoose.Schema({
         type: Date,
         required: true,
     },
+    lastUsedAt: {
+        type: Date,
+        default: null,
+    },
 }, {
     timestamps: true,
 })

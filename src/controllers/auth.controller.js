@@ -1,12 +1,22 @@
 import bcrypt from 'bcryptjs';
-import User from '../models/User.js';
-import { z } from 'zod';
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+import { z } from 'zod';
+
+import User from '../models/User.js';
 import Session from '../models/Session.js';
-import { generateAccountToken } from '../utils/account-token.js';
 import AccountToken from '../models/AccountToken.js';
-import { sendVerificationEmail } from '../services/email.service.js';
+
+import {
+    generateAccountToken
+} from '../utils/account-token.js';
+import {
+    sendVerificationEmail,
+    sendPasswordResetEmail,
+} from '../services/email.service.js';
+import {
+    recordSecurityEvent,
+} from "../services/security.service.js";
 
 const registerSchema = z.object({
     email: z.string().email(),
@@ -73,7 +83,7 @@ export const register = async (req, res, next) => {
             expiresAt: 
                 new Date(
                     Date.now() +
-                    1000 * 60 * 5 // 5 min
+                    24 * 60 * 60 * 1000
                 ),
         });
 
@@ -152,9 +162,285 @@ export const verifyEmail = async (req, res, next) => {
 
         await accountToken.save();
 
+        await recordSecurityEvent({
+            userId: user._id,
+            type: "EMAIL_VERIFIED",
+            req,
+        });
+
         return res.json({
             message:
                 "Email verified successfully",
+        });
+
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const forgotPassword = async (req, res, next) => {
+    try {
+        const schema = z.object({
+            email: z.string().email(),
+        });
+
+        const { email } =
+            schema.parse(req.body);
+
+        const normalizedEmail =
+            email.trim().toLowerCase();
+
+        const user =
+            await User.findOne({
+                email: normalizedEmail,
+            });
+
+        if (!user) {
+            return res.json({
+                message:
+                    "If the account exists, a password reset email has been sent.",
+            });
+        }
+
+        await AccountToken.updateMany(
+            {
+                userId: user._id,
+                type: "password_reset",
+                usedAt: null,
+            },
+            {
+                $set: {
+                    usedAt: new Date(),
+                },
+            }
+        );
+
+        const {
+            rawToken,
+            tokenHash,
+        } =
+            generateAccountToken();
+
+        await AccountToken.create({
+            userId: user._id,
+
+            tokenHash,
+
+            type:
+                "password_reset",
+
+            expiresAt:
+                new Date(
+                    Date.now() +
+                    15 * 60 * 1000
+                ),
+        });
+
+        await sendPasswordResetEmail(
+            user.email,
+            rawToken
+        );
+
+        return res.json({
+            message:
+                "If the account exists, a password reset email has been sent.",
+        });
+
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const resetPassword = async (
+    req,
+    res,
+    next
+) => {
+    try {
+        const schema = z.object({
+            token: z.string().min(1),
+
+            password:
+                z.string()
+                    .min(8)
+                    .max(72),
+        });
+
+        const {
+            token,
+            password,
+        } = schema.parse(req.body);
+
+        const tokenHash =
+            crypto
+                .createHash("sha256")
+                .update(token)
+                .digest("hex");
+
+        const accountToken =
+            await AccountToken.findOne({
+                tokenHash,
+                type: "password_reset",
+                usedAt: null,
+            });
+
+        if (!accountToken) {
+            return res.status(400).json({
+                error:
+                    "Invalid or expired reset token",
+            });
+        }
+
+        if (
+            accountToken.expiresAt <=
+            new Date()
+        ) {
+            return res.status(400).json({
+                error:
+                    "Invalid or expired reset token",
+            });
+        }
+
+        const user =
+            await User.findById(
+                accountToken.userId
+            );
+
+        if (!user) {
+            return res.status(400).json({
+                error:
+                    "Invalid or expired reset token",
+            });
+        }
+
+        const passwordHash =
+            await bcrypt.hash(
+                password,
+                12
+            );
+
+        user.passwordHash =
+            passwordHash;
+
+        await user.save();
+
+
+        /*
+         * Password changed.
+         *
+         * Therefore every existing
+         * refresh session becomes
+         * untrusted.
+         */
+        await Session.updateMany(
+            {
+                userId: user._id,
+                revokedAt: null,
+            },
+            {
+                $set: {
+                    revokedAt:
+                        new Date(),
+                },
+            }
+        );
+
+
+        accountToken.usedAt =
+            new Date();
+
+        await accountToken.save();
+
+        return res.json({
+            message:
+                "Password reset successfully",
+        });
+
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const changePassword = async (
+    req,
+    res,
+    next
+) => {
+    try {
+        const schema = z.object({
+            currentPassword:
+                z.string().min(1),
+
+            newPassword:
+                z.string()
+                    .min(8)
+                    .max(72),
+        });
+
+        const {
+            currentPassword,
+            newPassword,
+        } = schema.parse(req.body);
+
+        const user =
+            await User.findById(
+                req.user.sub
+            );
+
+        if (!user) {
+            return res.status(404).json({
+                error:
+                    "User not found",
+            });
+        }
+
+        const valid =
+            await bcrypt.compare(
+                currentPassword,
+                user.passwordHash
+            );
+
+        if (!valid) {
+            return res.status(401).json({
+                error:
+                    "Current password is incorrect",
+            });
+        }
+
+        user.passwordHash =
+            await bcrypt.hash(
+                newPassword,
+                12
+            );
+
+        await user.save();
+
+        await Session.updateMany(
+            {
+                userId: user._id,
+
+                revokedAt: null,
+            },
+            {
+                $set: {
+                    revokedAt:
+                        new Date(),
+                },
+            }
+        );
+
+        await recordSecurityEvent({
+            userId: user._id,
+
+            type:
+                "PASSWORD_CHANGED",
+
+            req,
+        });
+
+        return res.json({
+            message:
+                "Password changed successfully",
         });
 
     } catch (error) {
@@ -177,6 +463,11 @@ export const login = async (req, res, next) => {
         }
         const passwordCorrect = await bcrypt.compare(password, user.passwordHash);
         if (!passwordCorrect) {
+            await recordSecurityEvent({
+                userId: user._id,
+                type: "LOGIN_FAILED",
+                req,
+            });
             return res.status(401).json({
                 error: "Invalid credentials",
             })
@@ -187,6 +478,15 @@ export const login = async (req, res, next) => {
                     "Please verify your email before logging in",
             });
         }
+
+        const familyId = crypto.randomUUID();
+
+        const session = await Session.create({
+            userId: user._id,
+            refreshTokenHash: "pending",
+            familyId,
+            expiresAt: new Date(Date.now() + refreshTokenMaxAge),
+        })
 
         // handing out of tokens by server
         const accessToken = jwt.sign(
@@ -200,16 +500,6 @@ export const login = async (req, res, next) => {
                 algorithm: "HS256",
             }
         )
-
-        const familyId = crypto.randomUUID();
-
-        const session = await Session.create({
-            userId: user._id,
-            refreshTokenHash: "pending",
-            familyId,
-            expiresAt: new Date(Date.now() + refreshTokenMaxAge),
-        })
-
         const refreshToken = jwt.sign(
             {
                 sub: user.id,
@@ -224,12 +514,24 @@ export const login = async (req, res, next) => {
         )
 
         session.refreshTokenHash = await bcrypt.hash(refreshToken, 12);
-        await session.save();
 
+        session.lastUsedAt = new Date();
+
+        await session.save();
         res.cookie(
             "refresh",
             refreshToken,
             refreshCookieOptions);
+        
+        await recordSecurityEvent({
+            userId: user._id,
+            type: "LOGIN_SUCCESS",
+            req,
+            metadata: {
+                sessionId:
+                    session.id,
+            },
+        });
 
         return res.json({
             accessToken,
@@ -402,4 +704,87 @@ export const logout = async (req, res) => {
     return res.json({
         message: "Logged out",
     });
+};
+
+export const getSessions = async (
+    req,
+    res,
+    next
+) => {
+    try {
+        const sessions =
+            await Session.find({
+                userId:
+                    req.user.sub,
+
+                revokedAt: null,
+            })
+                .select(
+                    "_id createdAt lastUsedAt expiresAt"
+                )
+                .sort({
+                    createdAt: -1,
+                });
+
+        return res.json({
+            sessions,
+        });
+
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const revokeSession = async (
+    req,
+    res,
+    next
+) => {
+    try {
+        const session =
+            await Session.findOne({
+                _id:
+                    req.params.sessionId,
+
+                userId:
+                    req.user.sub,
+
+                revokedAt: null,
+            });
+
+        if (!session) {
+            return res.status(404).json({
+                error:
+                    "Session not found",
+            });
+        }
+
+        session.revokedAt =
+            new Date();
+
+        await session.save();
+
+        await recordSecurityEvent({
+            userId:
+                req.user.sub,
+
+            type:
+                "SESSION_REVOKED",
+
+            req,
+
+            metadata: {
+                sessionId:
+                    session.id,
+            },
+        });
+
+        return res.json({
+            message:
+                "Session revoked",
+        });
+
+    } catch (error) {
+        next(error);
+    }
 };

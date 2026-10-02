@@ -19,3 +19,25 @@ export const sendVerificationEmail = async (email, token) => {
             `Verify your email: ${verificationUrl}`,
     });
 }
+
+export const sendPasswordResetEmail = async (
+    email,
+    token
+) => {
+    const resetUrl =
+        `${process.env.FRONTEND_URL}` +
+        `/reset-password?token=${token}`;
+
+    await transporter.sendMail({
+        from:
+            process.env.SMTP_FROM_EMAIL,
+
+        to: email,
+
+        subject:
+            "Reset your password",
+
+        text:
+            `Reset your password: ${resetUrl}`,
+    });
+}

@@ -7,6 +7,13 @@ import {
     logout,
 
     verifyEmail,
+    forgotPassword,
+    resetPassword,
+
+    changePassword,
+
+    getSessions,
+    revokeSession,
 } from '../controllers/auth.controller.js';
 import {
     requireAuth,
@@ -14,7 +21,8 @@ import {
 
 import {
     loginLimiter,
-    emailVerificationLimiter
+    emailVerificationLimiter,
+    passwordResetLimiter,
 } from "../middleware/rate-limit.middleware.js";
 
 const router = express.Router();
@@ -43,12 +51,39 @@ router.post(
     emailVerificationLimiter,
     verifyEmail
 );
+router.post(
+    "/forgot-password",
+    passwordResetLimiter,
+    forgotPassword
+);
+router.post(
+    "/reset-password",
+    passwordResetLimiter,
+    resetPassword
+);
 
 
 router.get(
     "/me",
     requireAuth,
     getMe
+);
+router.post(
+    "/change-password",
+    requireAuth,
+    changePassword
+);
+
+
+router.get(
+    "/sessions",
+    requireAuth,
+    getSessions
+);
+router.delete(
+    "/sessions/:sessionId",
+    requireAuth,
+    revokeSession
 );
 
 

@@ -25,4 +25,27 @@ app.get("/health", (req, res) => {
 
 app.use("/api/auth", authRoutes);
 
+app.use(
+    (error, req, res, next) => {
+
+        console.error(error);
+
+        if (
+            error.name ===
+            "ZodError"
+        ) {
+            return res.status(400).json({
+                error:
+                    "Invalid request data",
+            });
+        }
+
+        return res.status(500).json({
+            error:
+                "Internal server error",
+        });
+    }
+);
+
+
 export default app;
