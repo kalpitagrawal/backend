@@ -10,11 +10,41 @@ const registerSchema = z.object({
     password: z.string().min(8).max(72),
 });
 
+const loginSchema = z.object({
+    email: z.string().email(),
+    password: z.string().min(1),
+});
+
+const REFRESH_TOKEN_DAYS = 7;
+
+const refreshTokenMaxAge =
+    REFRESH_TOKEN_DAYS *
+    24 *
+    60 *
+    60 *
+    1000;
+
+const refreshCookieOptions = {
+    httpOnly: true,
+
+    secure:
+        process.env.NODE_ENV === "production",
+
+    sameSite: "strict",
+
+    path: "/api/auth/refresh",
+
+    maxAge: refreshTokenMaxAge,
+};
+
 export const register = async (req, res, next) => {
     try {
         const { email, password } = registerSchema.parse(req.body);
 
-        const existingUser = await User.findOne({ email });
+        const normalizedEmail =
+            email.trim().toLowerCase();
+
+        const existingUser = await User.findOne({ email: normalizedEmail });
         if (existingUser) {
             return res.status(409).json({
                 error: "Email already in use",
@@ -24,7 +54,7 @@ export const register = async (req, res, next) => {
         const passwordHash = await bcrypt.hash(password, 12);
 
         const user = await User.create({
-            email,
+            email: normalizedEmail,
             passwordHash,
         })
 
@@ -37,15 +67,14 @@ export const register = async (req, res, next) => {
     }
 };
 
-const loginSchema = z.object({
-    email: z.string().email(),
-    password: z.string().min(1),
-});
-
 export const login = async (req, res, next) => {
     try {
         const { email, password } = loginSchema.parse(req.body);
-        const user = await User.findOne({ email });
+
+        const normalizedEmail =
+            email.trim().toLowerCase();
+
+        const user = await User.findOne({ email: normalizedEmail });
         if (!user) {
             return res.status(401).json({
                 error: "Invalid credentials",
@@ -67,16 +96,17 @@ export const login = async (req, res, next) => {
             process.env.ACCESS_TOKEN_SECRET,
             {
                 expiresIn: "15m",
+                algorithm: "HS256",
             }
         )
 
         const familyId = crypto.randomUUID();
 
         const session = await Session.create({
-            userId: user.id,
+            userId: user._id,
             refreshTokenHash: "pending",
             familyId,
-            expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+            expiresAt: new Date(Date.now() + refreshTokenMaxAge),
         })
 
         const refreshToken = jwt.sign(
@@ -88,19 +118,17 @@ export const login = async (req, res, next) => {
             process.env.REFRESH_TOKEN_SECRET,
             {
                 expiresIn: "7d",
+                algorithm: "HS256",
             }
         )
 
-        session.refreshTokenHash = await bcrypt.hash(refreshToken, 10);
+        session.refreshTokenHash = await bcrypt.hash(refreshToken, 12);
         await session.save();
 
-        res.cookie("refresh", refreshToken, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === "production",
-            sameSite: "strict",
-            path: "/api/auth/refresh",
-            maxAge: 7 * 24 * 60 * 60 * 1000,
-        })
+        res.cookie(
+            "refresh",
+            refreshToken,
+            refreshCookieOptions);
 
         return res.json({
             accessToken,
@@ -112,7 +140,7 @@ export const login = async (req, res, next) => {
 }
 
 export const getMe = async (req, res, next) => {
-try {
+    try {
         const user = await User.findById(req.user.sub).select("-passwordHash");
         if (!user) {
             return res.status(404).json({
@@ -124,9 +152,9 @@ try {
                 user,
             }
         )
-} catch (error) {
-    next(error);
-}
+    } catch (error) {
+        next(error);
+    }
 }
 
 export const refresh = async (req, res) => {
@@ -139,8 +167,11 @@ export const refresh = async (req, res) => {
         }
         const payload = jwt.verify(
             token,
-            process.env.REFRESH_TOKEN_SECRET
-        )
+            process.env.REFRESH_TOKEN_SECRET,
+            {
+                algorithms: ["HS256"],
+            }
+        );
 
         const session = await Session.findById(payload.sid);
         if (!session) {
@@ -158,7 +189,7 @@ export const refresh = async (req, res) => {
                 error: "Invalid refresh token",
             });
         }
-        
+
         const user = await User.findById(session.userId);
         if (!user) {
             return res.status(401).json({
@@ -186,7 +217,7 @@ export const refresh = async (req, res) => {
                 }
             );
             return res.status(401).json({
-                error:"Refresh token reuse detected"
+                error: "Refresh token reuse detected"
             })
         }
         // Generate new tokens
@@ -198,6 +229,7 @@ export const refresh = async (req, res) => {
             process.env.ACCESS_TOKEN_SECRET,
             {
                 expiresIn: "15m",
+                algorithm: "HS256",
             }
         );
 
@@ -210,27 +242,26 @@ export const refresh = async (req, res) => {
             process.env.REFRESH_TOKEN_SECRET,
             {
                 expiresIn: "7d",
+                algorithm: "HS256",
             }
         );
         // roteate refresh token
         session.refreshTokenHash = await bcrypt.hash(
             newRefreshToken,
-            10
+            12
         );
         await session.save();
 
-        res.cookie("refresh", newRefreshToken, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === "production",
-            sameSite: "strict",
-            path: "/api/auth/refresh",
-            maxAge: 7 * 24 * 60 * 60 * 1000,
-        });
+        res.cookie(
+            "refresh",
+            newRefreshToken,
+            refreshCookieOptions
+        );
 
         return res.json({
             accessToken: newAccessToken,
         });
-    } catch {
+    } catch (error) {
         return res.status(401).json({
             error: "Invalid or expired refresh token",
         });
@@ -243,7 +274,10 @@ export const logout = async (req, res) => {
         try {
             const payload = jwt.verify(
                 token,
-                process.env.REFRESH_TOKEN_SECRET
+                process.env.REFRESH_TOKEN_SECRET,
+                {
+                    algorithms: ["HS256"],
+                }
             );
 
             await Session.findByIdAndUpdate(payload.sid, {
@@ -252,12 +286,15 @@ export const logout = async (req, res) => {
         } catch {
             // Token is already invalid or expired.
         }
-        res.clearCookie("refresh", {
+        res.clearCookie(
+            "refresh",
+            {
             httpOnly: true,
             secure: process.env.NODE_ENV === "production",
             sameSite: "strict",
             path: "/api/auth/refresh",
-        });
+            }
+        );
 
         return res.json({
             message: "Logged out",

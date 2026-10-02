@@ -14,7 +14,10 @@ export const requireAuth = (req, res, next) => {
     try {
         const payload = jwt.verify(
             token,
-            process.env.ACCESS_TOKEN_SECRET
+            process.env.ACCESS_TOKEN_SECRET,
+            {
+                algorithms: ["HS256"],
+            }
         )
 
         req.user = payload;
