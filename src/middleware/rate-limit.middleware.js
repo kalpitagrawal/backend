@@ -16,3 +16,20 @@ export const loginLimiter =
                 "Too many login attempts. Try again later.",
         },
     });
+
+export const emailVerificationLimiter =
+    rateLimit({
+        windowMs:
+            15 * 60 * 1000,
+
+        max: 5,
+
+        standardHeaders: true,
+
+        legacyHeaders: false,
+
+        message: {
+            error:
+                "Too many verification attempts. Try again later.",
+        },
+    });

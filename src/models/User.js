@@ -17,6 +17,10 @@ const userSchema = new mongoose.Schema({
         enum: ["user", "admin"],
         default: "user",
     },
+    emailVerifiedAt: {
+        type: Date,
+        default: null,
+    },
     // refreshTokenHash: {
     //     type: String,
     //     default: null,

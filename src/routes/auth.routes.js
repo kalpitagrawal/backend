@@ -4,7 +4,9 @@ import {
     login,
     getMe,
     refresh,
-    logout
+    logout,
+
+    verifyEmail,
 } from '../controllers/auth.controller.js';
 import {
     requireAuth,
@@ -12,14 +14,42 @@ import {
 
 import {
     loginLimiter,
+    emailVerificationLimiter
 } from "../middleware/rate-limit.middleware.js";
 
 const router = express.Router();
 
-router.post("/register", register);
-router.post("/login",loginLimiter, login);
-router.get("/me", requireAuth, getMe);
-router.post("/refresh", refresh);
-router.post("/logout", logout);
+router.post(
+    "/register",
+    register
+);
+router.post(
+    "/login",
+    loginLimiter,
+    login
+);
+router.post(
+    "/refresh",
+    refresh
+);
+router.post(
+    "/logout",
+    logout
+);
+
+
+router.post(
+    "/verify-email",
+    emailVerificationLimiter,
+    verifyEmail
+);
+
+
+router.get(
+    "/me",
+    requireAuth,
+    getMe
+);
+
 
 export default router;

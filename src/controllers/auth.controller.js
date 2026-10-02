@@ -4,6 +4,9 @@ import { z } from 'zod';
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import Session from '../models/Session.js';
+import { generateAccountToken } from '../utils/account-token.js';
+import AccountToken from '../models/AccountToken.js';
+import { sendVerificationEmail } from '../services/email.service.js';
 
 const registerSchema = z.object({
     email: z.string().email(),
@@ -58,10 +61,102 @@ export const register = async (req, res, next) => {
             passwordHash,
         })
 
+        const {
+            rawToken,
+            tokenHash,
+        } = generateAccountToken();
+
+        await AccountToken.create({
+            userId: user._id,
+            tokenHash,
+            type: "email_verification",
+            expiresAt: 
+                new Date(
+                    Date.now() +
+                    1000 * 60 * 5 // 5 min
+                ),
+        });
+
+        await sendVerificationEmail(
+            user.email,
+            rawToken
+        );
+
         return res.status(201).json({
             id: user.id,
             email: user.email,
         })
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const verifyEmail = async (req, res, next) => {
+    try {
+        const schema = z.object({
+            token: z.string().min(1),
+        });
+
+        const { token } =
+            schema.parse(req.body);
+
+        const tokenHash =
+            crypto
+                .createHash("sha256")
+                .update(token)
+                .digest("hex");
+
+        const accountToken =
+            await AccountToken.findOne({
+                tokenHash,
+                type: "email_verification",
+                usedAt: null,
+            });
+
+        if (!accountToken) {
+            return res.status(400).json({
+                error:
+                    "Invalid or expired verification token",
+            });
+        }
+
+        if (
+            accountToken.expiresAt <=
+            new Date()
+        ) {
+            return res.status(400).json({
+                error:
+                    "Invalid or expired verification token",
+            });
+        }
+
+        const user =
+            await User.findById(
+                accountToken.userId
+            );
+
+        if (!user) {
+            return res.status(400).json({
+                error:
+                    "Invalid or expired verification token",
+            });
+        }
+
+        user.emailVerifiedAt =
+            new Date();
+
+        await user.save();
+
+        accountToken.usedAt =
+            new Date();
+
+        await accountToken.save();
+
+        return res.json({
+            message:
+                "Email verified successfully",
+        });
+
     } catch (error) {
         next(error);
     }
@@ -85,6 +180,12 @@ export const login = async (req, res, next) => {
             return res.status(401).json({
                 error: "Invalid credentials",
             })
+        }
+        if (!user.emailVerifiedAt) {
+            return res.status(403).json({
+                error:
+                    "Please verify your email before logging in",
+            });
         }
 
         // handing out of tokens by server
