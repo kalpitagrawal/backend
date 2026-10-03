@@ -8,6 +8,10 @@ const dbConnect = async () => {
         console.log('Connected to MongoDB Atlas');
     } catch (error) {
         console.warn("Atlas connection failed (IP not whitelisted or network unreachable):", error.message);
+        if (process.env.NODE_ENV === "production") {
+            console.error("In-memory fallback is disabled in production.");
+            process.exit(1);
+        }
         console.log("Starting in-memory MongoDB fallback...");
         try {
             const { MongoMemoryServer } = await import('mongodb-memory-server');

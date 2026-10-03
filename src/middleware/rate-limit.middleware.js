@@ -1,53 +1,35 @@
 import rateLimit from "express-rate-limit";
 
-export const loginLimiter =
+const isProd = process.env.NODE_ENV === "production";
+
+const makeLimiter = ({ prodMax, message, skipSuccessfulRequests = false }) =>
     rateLimit({
-        windowMs:
-            15 * 60 * 1000,
-
-        max: 5,
-
+        windowMs: 15 * 60 * 1000,
+        limit: isProd ? prodMax : 100,
         standardHeaders: true,
-
         legacyHeaders: false,
-
-        message: {
-            error:
-                "Too many login attempts. Try again later.",
-        },
+        skipSuccessfulRequests,
+        message: { error: message },
     });
 
-export const passwordResetLimiter =
-    rateLimit({
-        windowMs:
-            15 * 60 * 1000,
-
-        max: 5,
-
-        standardHeaders: true,
-
-        legacyHeaders: false,
-
-        message: {
-            error:
-                "Too many password reset attempts. Try again later.",
-        },
-    });
-
-
-export const emailVerificationLimiter =
-    rateLimit({
-        windowMs:
-            15 * 60 * 1000,
-
-        max: 5,
-
-        standardHeaders: true,
-
-        legacyHeaders: false,
-
-        message: {
-            error:
-                "Too many verification attempts. Try again later.",
-        },
-    });
+export const loginLimiter = makeLimiter({
+    prodMax: 5,
+    skipSuccessfulRequests: true,
+    message: "Too many login attempts. Try again later.",
+});
+export const registerLimiter = makeLimiter({
+    prodMax: 10,
+    message: "Too many signup attempts. Try again later.",
+});
+export const emailVerificationLimiter = makeLimiter({
+    prodMax: 5,
+    message: "Too many verification attempts. Try again later.",
+});
+export const resendVerificationLimiter = makeLimiter({
+    prodMax: 3,
+    message: "Too many resend requests. Try again later.",
+});
+export const passwordResetLimiter = makeLimiter({
+    prodMax: 5,
+    message: "Too many password reset attempts. Try again later.",
+});

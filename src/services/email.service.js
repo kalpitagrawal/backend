@@ -1,9 +1,13 @@
 import transporter from "../config/mailer.js";
 
+const isDev = process.env.NODE_ENV !== "production";
+
 export const sendVerificationEmail = async (email, token) => {
     const verificationUrl = 
         `${process.env.FRONTEND_URL}` +
         `/verify-email?token=${token}`;
+    
+    if (isDev) console.log("VERIFY LINK:", verificationUrl);
     
     await transporter.sendMail({
         from:
@@ -26,6 +30,8 @@ export const sendPasswordResetEmail = async (
     const resetUrl =
         `${process.env.FRONTEND_URL}` +
         `/reset-password?token=${token}`;
+    
+    if (isDev) console.log("RESET LINK:", resetUrl);
 
     await transporter.sendMail({
         from:

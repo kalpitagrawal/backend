@@ -8,7 +8,8 @@ import Session from '../models/Session.js';
 import AccountToken from '../models/AccountToken.js';
 
 import {
-    generateAccountToken
+    generateAccountToken,
+    hashToken,
 } from '../utils/account-token.js';
 import {
     sendVerificationEmail,
@@ -28,6 +29,11 @@ const loginSchema = z.object({
     password: z.string().min(1),
 });
 
+const DUMMY_HASH = bcrypt.hashSync("dummy-password", 12);
+const sendInBackground = (promise, label) =>
+    promise.catch((err) =>
+        console.error(`${label} email failed:`, err.code, err.message)
+    );
 const REFRESH_TOKEN_DAYS = 7;
 
 const refreshTokenMaxAge =
@@ -87,15 +93,58 @@ export const register = async (req, res, next) => {
                 ),
         });
 
-        await sendVerificationEmail(
-            user.email,
-            rawToken
+        sendInBackground(
+            sendVerificationEmail(user.email, rawToken),
+            "Verification"
         );
 
         return res.status(201).json({
             id: user.id,
             email: user.email,
         })
+    } catch (error) {
+        if (error.code === 11000) {
+            return res.status(409).json({ error: "Email already in use" });
+        }
+        next(error);
+    }
+};
+
+export const resendVerification = async (req, res, next) => {
+    try {
+        const { email } = z
+            .object({ email: z.string().email() })
+            .parse(req.body);
+
+        const user = await User.findOne({
+            email: email.trim().toLowerCase(),
+        });
+
+        if (user && !user.emailVerifiedAt) {
+            await AccountToken.updateMany(
+                { userId: user._id, type: "email_verification", usedAt: null },
+                { $set: { usedAt: new Date() } }
+            );
+
+            const { rawToken, tokenHash } = generateAccountToken();
+
+            await AccountToken.create({
+                userId: user._id,
+                tokenHash,
+                type: "email_verification",
+                expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+            });
+
+            sendInBackground(
+                sendVerificationEmail(user.email, rawToken),
+                "Verification"
+            );
+        }
+
+        return res.json({
+            message:
+                "If the account exists and is not verified, a new verification email has been sent.",
+        });
     } catch (error) {
         next(error);
     }
@@ -236,9 +285,9 @@ export const forgotPassword = async (req, res, next) => {
                 ),
         });
 
-        await sendPasswordResetEmail(
-            user.email,
-            rawToken
+        sendInBackground(
+            sendPasswordResetEmail(user.email, rawToken),
+            "Reset"
         );
 
         return res.json({
@@ -321,6 +370,8 @@ export const resetPassword = async (
 
         user.passwordHash =
             passwordHash;
+        
+        if (!user.emailVerifiedAt) user.emailVerifiedAt = new Date();
 
         await user.save();
 
@@ -350,6 +401,11 @@ export const resetPassword = async (
             new Date();
 
         await accountToken.save();
+        await recordSecurityEvent({
+            userId: user._id,
+            type: "PASSWORD_RESET",
+            req,
+        });
 
         return res.json({
             message:
@@ -457,6 +513,7 @@ export const login = async (req, res, next) => {
 
         const user = await User.findOne({ email: normalizedEmail });
         if (!user) {
+            await bcrypt.compare(password, DUMMY_HASH);
             return res.status(401).json({
                 error: "Invalid credentials",
             })
@@ -513,7 +570,7 @@ export const login = async (req, res, next) => {
             }
         )
 
-        session.refreshTokenHash = await bcrypt.hash(refreshToken, 12);
+        session.refreshTokenHash = hashToken(refreshToken);
 
         session.lastUsedAt = new Date();
 
@@ -599,10 +656,17 @@ export const refresh = async (req, res) => {
                 error: "Invalid refresh token",
             });
         }
-        const valid = await bcrypt.compare(
-            token,
-            session.refreshTokenHash
-        );
+        const incoming = hashToken(token);
+        const valid =
+            incoming.length === session.refreshTokenHash.length &&
+            crypto.timingSafeEqual(
+                Buffer.from(incoming),
+                Buffer.from(session.refreshTokenHash)
+            );
+        // const valid = await bcrypt.compare(
+        //     token,
+        //     session.refreshTokenHash
+        // );
         // token use detected
         if (!valid) {
             await Session.updateMany(
@@ -619,6 +683,12 @@ export const refresh = async (req, res) => {
                     },
                 }
             );
+            await recordSecurityEvent({
+                userId: user._id,
+                type: "REFRESH_REUSE_DETECTED",
+                req,
+                metadata: { sessionId: session.id },
+            });
             return res.status(401).json({
                 error: "Refresh token reuse detected"
             })
@@ -649,10 +719,8 @@ export const refresh = async (req, res) => {
             }
         );
         // roteate refresh token
-        session.refreshTokenHash = await bcrypt.hash(
-            newRefreshToken,
-            12
-        );
+        session.refreshTokenHash = hashToken(newRefreshToken);
+        session.lastUsedAt = new Date();
         await session.save();
 
         res.cookie(
@@ -682,10 +750,18 @@ export const logout = async (req, res) => {
                     algorithms: ["HS256"],
                 }
             );
-
-            await Session.findByIdAndUpdate(payload.sid, {
+            
+            const session = await Session.findByIdAndUpdate(payload.sid, {
                 revokedAt: new Date(),
             });
+
+            if (session) {
+                await recordSecurityEvent({
+                    userId: session.userId,
+                    type: "LOGOUT",
+                    req,
+                });
+            }
         } catch {
             // Token is already invalid or expired.
         }

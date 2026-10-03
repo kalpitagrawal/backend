@@ -9,6 +9,7 @@ import {
     verifyEmail,
     forgotPassword,
     resetPassword,
+    resendVerification,
 
     changePassword,
 
@@ -20,7 +21,9 @@ import {
 } from "../middleware/auth.middleware.js";
 
 import {
+    registerLimiter,
     loginLimiter,
+    resendVerificationLimiter,
     emailVerificationLimiter,
     passwordResetLimiter,
 } from "../middleware/rate-limit.middleware.js";
@@ -29,6 +32,7 @@ const router = express.Router();
 
 router.post(
     "/register",
+    registerLimiter,
     register
 );
 router.post(
@@ -50,6 +54,11 @@ router.post(
     "/verify-email",
     emailVerificationLimiter,
     verifyEmail
+);
+router.post(
+    "/resend-verification",
+    resendVerificationLimiter,
+    resendVerification
 );
 router.post(
     "/forgot-password",
