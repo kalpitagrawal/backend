@@ -1,5 +1,4 @@
-import { email } from "zod";
-import transporter from "../config/mailer";
+import transporter from "../config/mailer.js";
 
 export const sendVerificationEmail = async (email, token) => {
     const verificationUrl = 

@@ -45,7 +45,7 @@ const refreshCookieOptions = {
 
     sameSite: "strict",
 
-    path: "/api/auth/refresh",
+    path: "/api/auth",
 
     maxAge: refreshTokenMaxAge,
 };
@@ -697,7 +697,7 @@ export const logout = async (req, res) => {
             httpOnly: true,
             secure: process.env.NODE_ENV === "production",
             sameSite: "strict",
-            path: "/api/auth/refresh",
+            path: "/api/auth",
         }
     );
 
